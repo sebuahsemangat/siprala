@@ -11,9 +11,15 @@ if (!isset($_SESSION['id_pembimbing'])) {
 try {
     $id_pembimbing = $_SESSION['id_pembimbing'];
     
-    // Ambil id_tempat dan nama_tempat berdasarkan pembimbing yg login
-    $stmt = $pdo->prepare("SELECT id_tempat, nama_tempat FROM tempat_pkl WHERE id_pembimbing = ? ORDER BY nama_tempat ASC");
-    $stmt->execute([$id_pembimbing]);
+    // Ambil tempat PKL yang dibina langsung atau memiliki siswa bimbingan dari pembimbing yg login
+    $stmt = $pdo->prepare("
+        SELECT DISTINCT tp.id_tempat, tp.nama_tempat
+        FROM tempat_pkl tp
+        LEFT JOIN siswa s ON tp.id_tempat = s.id_tempat
+        WHERE tp.id_pembimbing = ? OR s.id_pembimbing = ?
+        ORDER BY tp.nama_tempat ASC
+    ");
+    $stmt->execute([$id_pembimbing, $id_pembimbing]);
     $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     echo json_encode(['success' => true, 'data' => $data]);

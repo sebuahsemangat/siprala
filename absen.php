@@ -364,6 +364,44 @@ try {
             vertical-align: middle;
         }
 
+        /* Student Navigation Tabs */
+        .student-nav-tabs {
+            background: #ffffff;
+            padding: 8px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+            margin-bottom: 24px;
+            display: flex;
+            gap: 8px;
+        }
+
+        .student-nav-tabs .nav-link {
+            flex: 1;
+            text-align: center;
+            border-radius: 8px;
+            font-weight: 600;
+            color: #4a5568;
+            padding: 12px 16px;
+            transition: all 0.25s ease;
+        }
+
+        .student-nav-tabs .nav-link:hover {
+            background-color: #f0f4ff;
+            color: #667eea;
+        }
+
+        .student-nav-tabs .nav-link.active {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: #ffffff;
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.35);
+        }
+
+        .uraian-text {
+            white-space: pre-wrap;
+            word-break: break-word;
+            min-width: 220px;
+        }
+
         /* Footer */
         .footer {
             background: linear-gradient(135deg, #2d3748 0%, #1a202c 100%);
@@ -462,7 +500,23 @@ try {
             </div>
         </div>
 
-        <!-- Form Absensi -->
+        <!-- Menu Tab Siswa -->
+        <ul class="nav nav-pills student-nav-tabs" id="studentTabs" role="tablist">
+            <li class="nav-item flex-fill" role="presentation">
+                <button class="nav-link active w-100" id="absensi-tab" data-bs-toggle="pill" data-bs-target="#tab-absensi" type="button" role="tab" aria-controls="tab-absensi" aria-selected="true">
+                    <i class="fas fa-calendar-check me-2"></i>Absensi Harian
+                </button>
+            </li>
+            <li class="nav-item flex-fill" role="presentation">
+                <button class="nav-link w-100" id="jurnal-tab" data-bs-toggle="pill" data-bs-target="#tab-jurnal" type="button" role="tab" aria-controls="tab-jurnal" aria-selected="false">
+                    <i class="fas fa-book-open me-2"></i>Jurnal Kegiatan
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content" id="studentTabsContent">
+            <div class="tab-pane fade show active" id="tab-absensi" role="tabpanel" aria-labelledby="absensi-tab">
+                <!-- Form Absensi -->
         <div class="card">
             <div class="card-header text-white">
                 <h4>
@@ -552,6 +606,70 @@ try {
                         <tbody>
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+            </div>
+
+            <div class="tab-pane fade" id="tab-jurnal" role="tabpanel" aria-labelledby="jurnal-tab">
+                <!-- Form Input Jurnal -->
+                <div class="card">
+                    <div class="card-header text-white">
+                        <h4>
+                            <i class="fas fa-pen-to-square"></i>
+                            Input Jurnal Pekerjaan
+                        </h4>
+                    </div>
+                    <div class="card-body">
+                        <form id="formJurnal" method="POST">
+                            <div class="mb-3">
+                                <label for="tanggal_jurnal" class="form-label">
+                                    <i class="fas fa-calendar-day me-2"></i>Tanggal <span class="text-danger">*</span>
+                                </label>
+                                <input type="date" class="form-control" id="tanggal_jurnal" name="tanggal" value="<?= date('Y-m-d') ?>" required>
+                            </div>
+
+                            <div class="mb-3">
+                                <label for="uraian_pekerjaan" class="form-label">
+                                    <i class="fas fa-tasks me-2"></i>Uraian Pekerjaan <span class="text-danger">*</span>
+                                </label>
+                                <textarea class="form-control" id="uraian_pekerjaan" name="uraian_pekerjaan" rows="4" placeholder="Tuliskan uraian pekerjaan atau kegiatan PKL yang dilakukan..." required></textarea>
+                                <div class="form-text text-muted">
+                                    <i class="fas fa-info-circle me-1"></i>Data jurnal yang sudah disimpan tidak dapat diedit, namun dapat dihapus jika terdapat kesalahan.
+                                </div>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary w-100" id="submitJurnalButton">
+                                <i class="fas fa-save me-2"></i>Simpan Jurnal
+                            </button>
+
+                            <div class="mt-3" id="jurnalResponseMessage"></div>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Riwayat Jurnal -->
+                <div class="card">
+                    <div class="card-header text-white">
+                        <h4>
+                            <i class="fas fa-book"></i>
+                            Riwayat Jurnal Saya
+                        </h4>
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table id="dataJurnalSiswa" class="table table-hover" style="width:100%">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 130px;">Tanggal</th>
+                                        <th>Uraian Pekerjaan</th>
+                                        <th style="width: 100px;" class="text-center">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -757,11 +875,163 @@ try {
         }
 
         // =================================================================
+        // 5. FUNGSI JURNAL KEGIATAN SISWA
+        // =================================================================
+        let dataTableJurnal;
+
+        function escapeHtml(text) {
+            if (!text) return '';
+            return String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function loadJurnalData() {
+            if ($.fn.DataTable.isDataTable('#dataJurnalSiswa')) {
+                dataTableJurnal.ajax.reload(null, false);
+                return;
+            }
+
+            dataTableJurnal = $('#dataJurnalSiswa').DataTable({
+                responsive: true,
+                ajax: {
+                    url: 'data_jurnal_siswa.php',
+                    type: 'GET',
+                    dataSrc: 'data'
+                },
+                columns: [
+                    {
+                        data: 'tanggal',
+                        render: function(data, type, row) {
+                            return type === 'display' ? escapeHtml(row.tanggal_display) : data;
+                        }
+                    },
+                    {
+                        data: 'uraian_pekerjaan',
+                        render: function(data, type) {
+                            if (type === 'display') {
+                                return '<div class="uraian-text">' + escapeHtml(data) + '</div>';
+                            }
+                            return data;
+                        }
+                    },
+                    {
+                        data: 'id_jurnal',
+                        orderable: false,
+                        searchable: false,
+                        className: 'text-center',
+                        render: function(data) {
+                            return `<button type="button" class="btn btn-sm btn-danger btn-hapus-jurnal" data-id="${data}" title="Hapus Jurnal"><i class="fas fa-trash-alt me-1"></i>Hapus</button>`;
+                        }
+                    }
+                ],
+                order: [[0, 'desc']],
+                language: {
+                    url: '//cdn.datatables.net/plug-ins/1.11.5/i18n/id.json'
+                }
+            });
+        }
+
+        // =================================================================
         // MAIN READY FUNCTION
         // =================================================================
         $(document).ready(function() {
             loadAbsensiData();
+            loadJurnalData();
             getLocation();
+
+            // Adjust DataTables saat berpindah tab
+            $('button[data-bs-toggle="pill"]').on('shown.bs.tab', function(e) {
+                if (e.target.id === 'jurnal-tab' && dataTableJurnal) {
+                    dataTableJurnal.columns.adjust().responsive.recalc();
+                } else if (e.target.id === 'absensi-tab' && dataTableAbsensi) {
+                    dataTableAbsensi.columns.adjust().responsive.recalc();
+                }
+            });
+
+            // Submit Form Jurnal
+            $('#formJurnal').on('submit', function(e) {
+                e.preventDefault();
+
+                const tanggal = $('#tanggal_jurnal').val().trim();
+                const uraian = $('#uraian_pekerjaan').val().trim();
+
+                if (!tanggal || !uraian) {
+                    $('#jurnalResponseMessage').html('<div class="alert alert-warning"><i class="fas fa-exclamation-triangle me-2"></i>Tanggal dan uraian pekerjaan wajib diisi.</div>');
+                    return;
+                }
+
+                const btn = $('#submitJurnalButton');
+                $.ajax({
+                    url: 'simpan_jurnal.php',
+                    type: 'POST',
+                    dataType: 'json',
+                    data: {
+                        tanggal: tanggal,
+                        uraian_pekerjaan: uraian
+                    },
+                    beforeSend: function() {
+                        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i>Menyimpan...');
+                        $('#jurnalResponseMessage').html('');
+                    },
+                    success: function(res) {
+                        if (res.success) {
+                            $('#jurnalResponseMessage').html(`<div class="alert alert-success"><i class="fas fa-check-circle me-2"></i>${escapeHtml(res.message)}</div>`);
+                            $('#uraian_pekerjaan').val('');
+                            if (dataTableJurnal) {
+                                dataTableJurnal.ajax.reload(null, false);
+                            }
+                        } else {
+                            $('#jurnalResponseMessage').html(`<div class="alert alert-danger"><i class="fas fa-exclamation-circle me-2"></i>${escapeHtml(res.message)}</div>`);
+                        }
+                    },
+                    error: function(xhr, status, error) {
+                        $('#jurnalResponseMessage').html(`<div class="alert alert-danger"><i class="fas fa-exclamation-circle me-2"></i>Gagal menyimpan jurnal: ${escapeHtml(error)}</div>`);
+                    },
+                    complete: function() {
+                        btn.prop('disabled', false).html('<i class="fas fa-save me-2"></i>Simpan Jurnal');
+                    }
+                });
+            });
+
+            // Hapus Jurnal (tanpa fitur edit)
+            $('#dataJurnalSiswa').on('click', '.btn-hapus-jurnal', function() {
+                const idJurnal = $(this).data('id');
+                if (!idJurnal) return;
+
+                if (!confirm('Apakah Anda yakin ingin menghapus data jurnal ini? Data yang sudah dihapus tidak dapat dikembalikan.')) {
+                    return;
+                }
+
+                const btn = $(this);
+                $.ajax({
+                    url: 'hapus_jurnal.php',
+                    type: 'POST',
+                    dataType: 'json',
+                    data: { id_jurnal: idJurnal },
+                    beforeSend: function() {
+                        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
+                    },
+                    success: function(res) {
+                        if (res.success) {
+                            $('#jurnalResponseMessage').html(`<div class="alert alert-success"><i class="fas fa-check-circle me-2"></i>${escapeHtml(res.message)}</div>`);
+                            if (dataTableJurnal) {
+                                dataTableJurnal.ajax.reload(null, false);
+                            }
+                        } else {
+                            $('#jurnalResponseMessage').html(`<div class="alert alert-danger"><i class="fas fa-exclamation-circle me-2"></i>${escapeHtml(res.message)}</div>`);
+                            btn.prop('disabled', false).html('<i class="fas fa-trash-alt me-1"></i>Hapus');
+                        }
+                    },
+                    error: function(xhr, status, error) {
+                        $('#jurnalResponseMessage').html(`<div class="alert alert-danger"><i class="fas fa-exclamation-circle me-2"></i>Gagal menghapus jurnal: ${escapeHtml(error)}</div>`);
+                        btn.prop('disabled', false).html('<i class="fas fa-trash-alt me-1"></i>Hapus');
+                    }
+                });
+            });
 
             // Update time display
             function updateTimeDisplay() {

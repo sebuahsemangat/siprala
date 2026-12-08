@@ -76,6 +76,11 @@ if ($password_status == 0) {
                         </a>
                     </li>
                     <li class="nav-item">
+                        <a class="nav-link text-white" href="#" onclick="loadPage(this, 'jurnal_siswa.php')">
+                            <i class="fas fa-book-open me-1"></i> Jurnal Siswa
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link text-white" href="#" onclick="loadPage(this, 'absensi_mingguan.php')">
                             <i class="fas fa-calendar-week me-1"></i> Absensi Mingguan
                         </a>
