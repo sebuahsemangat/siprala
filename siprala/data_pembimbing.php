@@ -928,5 +928,15 @@ $koneksi->close();
                 loadAbsensiPembimbing(id, bulan, false);
             }
         });
+
+        // Lepas fokus sebelum modal tertutup agar tidak muncul peringatan
+        // "Blocked aria-hidden on an element because its descendant retained focus"
+        document.querySelectorAll('.modal').forEach(function (modal) {
+            modal.addEventListener('hide.bs.modal', function () {
+                if (document.activeElement) {
+                    document.activeElement.blur();
+                }
+            });
+        });
     });
 </script>
