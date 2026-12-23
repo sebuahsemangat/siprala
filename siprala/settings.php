@@ -4,8 +4,13 @@ include 'koneksi.php'; // Pastikan file koneksi.php tersedia
 
 // 1. Ambil Data Settings (id_settings = 1)
 $settings = [];
-$query_settings = "SELECT id_settings, format_nomor_surat, nama_sekolah, tgl_mulai, tgl_selesai, nama_kepsek FROM settings WHERE id_settings = 1 LIMIT 1";
+$query_settings = "SELECT id_settings, format_nomor_surat, nama_sekolah, tgl_mulai, tgl_selesai, nama_kepsek, wa_admin FROM settings WHERE id_settings = 1 LIMIT 1";
 $result_settings = $koneksi->query($query_settings);
+if (!$result_settings) {
+    // Kolom wa_admin belum ada (migrasi belum dijalankan): ambil kolom lama saja.
+    $query_settings = "SELECT id_settings, format_nomor_surat, nama_sekolah, tgl_mulai, tgl_selesai, nama_kepsek FROM settings WHERE id_settings = 1 LIMIT 1";
+    $result_settings = $koneksi->query($query_settings);
+}
 
 if ($result_settings && $result_settings->num_rows > 0) {
     $settings = $result_settings->fetch_assoc();
@@ -18,6 +23,7 @@ if ($result_settings && $result_settings->num_rows > 0) {
         'tgl_mulai' => date('Y-m-d'),
         'tgl_selesai' => date('Y-m-d', strtotime('+3 months')),
         'nama_kepsek' => 'Tatang Suryana, S.Ag., M.Pd',
+        'wa_admin' => '6282214820486',
     ];
 }
 $koneksi->close();
@@ -65,6 +71,16 @@ $koneksi->close();
                     </div>
                 </div>
 
+            </fieldset>
+
+
+            <fieldset class="mb-4 p-3 border rounded">
+                <legend class="float-none w-auto px-2 fs-6 text-success">Reset Password Siswa</legend>
+                <div class="mb-3">
+                    <label for="wa_admin" class="form-label">Nomor WhatsApp Admin</label>
+                    <input type="text" class="form-control" id="wa_admin" name="wa_admin" value="<?php echo htmlspecialchars($settings['wa_admin'] ?? '6282214820486'); ?>" placeholder="Contoh: 082214820486 atau 6282214820486" required>
+                    <small class="form-text text-muted">Nomor tujuan permintaan reset password siswa dari halaman login. Boleh diawali 08 atau 62, akan disimpan dalam format internasional (62...).</small>
+                </div>
             </fieldset>
 
             <div id="alertMessage" class="mt-3">

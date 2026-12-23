@@ -1,6 +1,19 @@
 <?php
 session_start();
 
+// Nomor WA admin untuk permintaan reset password (diatur di Pengaturan admin).
+// Fallback ke nomor lama bila kolom wa_admin belum ada / belum diisi.
+$wa_admin = '6282214820486';
+try {
+    include_once 'koneksi.php';
+    $res_wa = $koneksi->query("SELECT wa_admin FROM settings WHERE id_settings = 1 LIMIT 1");
+    if ($res_wa && ($row_wa = $res_wa->fetch_assoc()) && !empty($row_wa['wa_admin'])) {
+        $wa_admin = preg_replace('/\D+/', '', $row_wa['wa_admin']);
+    }
+} catch (Throwable $e) {
+    // Abaikan: pakai nomor fallback di atas.
+}
+
 // Buat captcha sederhana jika belum ada
 if (empty($_SESSION['captcha'])) {
     $captcha_num = rand(1000, 9999);
@@ -408,7 +421,7 @@ if (isset($_SESSION['login_error'])) {
         document.addEventListener('DOMContentLoaded', function () {
             const COOLDOWN_KEY = 'siprala_reset_pwd_cooldown';
             const COOLDOWN_DURATION_MS = 10 * 60 * 1000; // 10 menit
-            const WA_PHONE_INTL = '6282214820486';
+            const WA_PHONE_INTL = <?php echo json_encode($wa_admin); ?>;
 
             const inputCariNama = document.getElementById('inputCariNama');
             const searchSpinner = document.getElementById('searchSpinner');
