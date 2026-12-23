@@ -1,6 +1,7 @@
 <?php
 session_start();
 include '../koneksi.php';
+include '../validasi_absensi_lib.php'; // cek kolom anti-fake
 header('Content-Type: application/json');
 
 // Validasi login dan role pembimbing
@@ -66,14 +67,18 @@ try {
     $info_siswa = $stmt_info->fetch(PDO::FETCH_ASSOC);
     
     // Query untuk mengambil SEMUA data absensi siswa (tanpa filter tanggal)
+    // keterangan_terdeteksi hanya diambil bila migrasi anti-fake sudah jalan.
+    $kolomTerdeteksi = absensiAntiFakeColumnsExist($pdo)
+        ? ', keterangan_terdeteksi' : '';
     $stmt = $pdo->prepare("
-        SELECT 
+        SELECT
             tanggal_absensi,
             jam_masuk,
             status,
             lokasi_masuk,
             foto_bukti
-        FROM 
+            $kolomTerdeteksi
+        FROM
             absensi
         WHERE 
             id_siswa = ?
@@ -94,7 +99,8 @@ try {
             'jam_masuk' => $row['jam_masuk'],
             'status' => $row['status'],
             'lokasi_masuk' => $row['lokasi_masuk'],
-            'foto_bukti' => '../' . $row['foto_bukti'] // Path relatif dari folder pembimbing
+            'foto_bukti' => '../' . $row['foto_bukti'], // Path relatif dari folder pembimbing
+            'keterangan_terdeteksi' => $row['keterangan_terdeteksi'] ?? null
         ];
     }
     

@@ -83,7 +83,15 @@ try {
     $length = (int)$length;
     $limit_clause = "LIMIT $start, $length"; 
 
-    $sql = "SELECT tanggal_absensi, jam_masuk, status, keterangan, lokasi_masuk, foto_bukti 
+    // Kolom keterangan_terdeteksi hanya ada setelah migrasi anti-fake dijalankan
+    $ada_terdeteksi = false;
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM absensi")->fetchAll(PDO::FETCH_COLUMN);
+        $ada_terdeteksi = in_array('keterangan_terdeteksi', $cols, true);
+    } catch (PDOException $e) { $ada_terdeteksi = false; }
+    $kolom_terdeteksi = $ada_terdeteksi ? ', keterangan_terdeteksi' : '';
+
+    $sql = "SELECT tanggal_absensi, jam_masuk, status, keterangan, lokasi_masuk, foto_bukti $kolom_terdeteksi 
             FROM absensi 
             $where_clause 
             $order_clause 
@@ -105,7 +113,8 @@ try {
             'status' => $row['status'],
             'keterangan' => $row['keterangan'] ?? '', // NULL menjadi empty string
             'lokasi_masuk' => $row['lokasi_masuk'],
-            'foto_bukti' => $row['foto_bukti']
+            'foto_bukti' => $row['foto_bukti'],
+            'keterangan_terdeteksi' => $row['keterangan_terdeteksi'] ?? ''
         ];
     }
 

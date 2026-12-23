@@ -1,6 +1,7 @@
 <?php
 session_start();
 include 'koneksi.php'; // Pastikan file koneksi.php tersedia
+include 'validasi_absensi_lib.php'; // Anti fake GPS + validasi tanggal foto (mode tandai)
 date_default_timezone_set('Asia/Jakarta');
 
 // =========================================================================
@@ -19,6 +20,17 @@ $jam_masuk = date('H:i:s');
 $status = $_POST['status'] ?? 'Hadir';
 $lokasi_masuk = $_POST['lokasi_masuk'] ?? '';
 $keterangan = $_POST['keterangan'] ?? '';
+
+// Data anti-fake dari browser (EXIF foto ASLI sebelum kompresi canvas,
+// karena kompresi menghapus EXIF). Boleh kosong; kosong bukan pelanggaran.
+$exif_lat = $_POST['exif_lat'] ?? null;
+$exif_lon = $_POST['exif_lon'] ?? null;
+$exif_datetime = $_POST['exif_datetime'] ?? null;
+$file_last_modified = $_POST['file_last_modified'] ?? null;
+$foto_hash = $_POST['foto_hash'] ?? null;
+if (!isValidFotoHash($foto_hash)) {
+    $foto_hash = null;
+}
 
 // Validasi status kehadiran
 $status_valid = ['Hadir', 'Sakit', 'Izin'];
@@ -199,53 +211,64 @@ if (!is_writable($target_dir)) {
 if (move_uploaded_file($_FILES["foto_bukti"]["tmp_name"], $target_file)) {
     
     // =========================================================================
-    // 8. VALIDASI TANGGAL FOTO (Timestamp File)
+    // 8. VALIDASI ANTI FAKE GPS + TANGGAL FOTO (MODE TANDAI, BUKAN TOLAK)
+    //    Khusus status Hadir. Pelanggaran dicatat sebagai keterangan
+    //    terdeteksi untuk pembimbing; absensi tetap diterima.
     // =========================================================================
-    $file_mtime = filemtime($target_file);
-    $file_date = date('Y-m-d', $file_mtime);
-    $today_date = date('Y-m-d');
-    
-    // Hitung selisih hari antara tanggal file dengan hari ini
-    $date_diff = abs(strtotime($today_date) - strtotime($file_date)) / 86400;
-    
-    // Toleransi 1 hari (untuk foto yang diambil malam hari atau perbedaan timezone)
-    if ($date_diff > 1) {
-        // Hapus file karena tidak valid
-        if (file_exists($target_file)) {
-            unlink($target_file);
+    $loc_parts = explode(',', $lokasi_masuk);
+    $flags = evaluateAbsensiFlags([
+        'status' => $status,
+        'today' => $tanggal_absensi,
+        'exif_datetime' => $exif_datetime,
+        'file_last_modified' => $file_last_modified,
+        'exif_lat' => $exif_lat,
+        'exif_lon' => $exif_lon,
+        'browser_lat' => $loc_parts[0] ?? null,
+        'browser_lon' => $loc_parts[1] ?? null,
+    ]);
+
+    // Deteksi foto yang sama dipakai berulang (hash foto asli dari browser).
+    $antiFakeReady = absensiAntiFakeColumnsExist($pdo);
+    if ($status === 'Hadir' && $antiFakeReady && $foto_hash !== null) {
+        try {
+            $dup = findDuplicateFotoHash($pdo, $foto_hash);
+            if ($dup) {
+                $flags[] = duplicateFotoFlag($dup, $id_siswa);
+            }
+        } catch (PDOException $e) {
+            error_log("Gagal cek duplikat foto: " . $e->getMessage());
         }
-        
-        $error_msg = '<div class="alert alert-danger">';
-        $error_msg .= '<i class="fas fa-exclamation-triangle me-2"></i><strong>Foto Ditolak!</strong><br>';
-        $error_msg .= '<small>Foto yang diupload terlalu lama (tanggal: ' . date('d-m-Y', $file_mtime) . '). ';
-        $error_msg .= 'Gunakan foto yang baru diambil hari ini untuk absensi.</small>';
-        $error_msg .= '</div>';
-        
-        die($error_msg);
     }
-    
+    $keterangan_terdeteksi = $flags ? implode('; ', $flags) : null;
+
     // =========================================================================
     // 9. INSERT DATA KE DATABASE
     // =========================================================================
     try {
-        $sql = "INSERT INTO absensi (id_siswa, tanggal_absensi, jam_masuk, status, lokasi_masuk, foto_bukti, keterangan) 
-                VALUES (?, ?, ?, ?, ?, ?, ?)";
+        if ($antiFakeReady) {
+            $sql = "INSERT INTO absensi (id_siswa, tanggal_absensi, jam_masuk, status, lokasi_masuk, foto_bukti, keterangan, foto_hash, keterangan_terdeteksi)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            $params = [$id_siswa, $tanggal_absensi, $jam_masuk, $status, $lokasi_masuk,
+                       $target_file, $keterangan, $foto_hash, $keterangan_terdeteksi];
+        } else {
+            // Migrasi anti-fake belum dijalankan: absensi tetap jalan,
+            // tanda terdeteksi belum bisa disimpan.
+            $sql = "INSERT INTO absensi (id_siswa, tanggal_absensi, jam_masuk, status, lokasi_masuk, foto_bukti, keterangan)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)";
+            $params = [$id_siswa, $tanggal_absensi, $jam_masuk, $status, $lokasi_masuk,
+                       $target_file, $keterangan];
+        }
         $stmt = $pdo->prepare($sql);
-        $stmt->execute([
-            $id_siswa, 
-            $tanggal_absensi, 
-            $jam_masuk, 
-            $status, 
-            $lokasi_masuk, 
-            $target_file,
-            $keterangan // NULL untuk Hadir, atau string untuk Sakit/Izin
-        ]);
+        $stmt->execute($params);
         
         // Output Sukses ke AJAX dengan informasi keterangan jika ada
         $success_msg = '<div class="alert alert-success"><strong>Berhasil!</strong> Absensi Anda telah dicatat.<br>';
         $success_msg .= '<small>Tanggal: ' . date('d-m-Y') . ' | Jam: ' . $jam_masuk . ' | Status: ' . htmlspecialchars($status) . '</small>';
         if ($keterangan) {
             $success_msg .= '<br><small>Keterangan: ' . htmlspecialchars($keterangan) . '</small>';
+        }
+        if ($keterangan_terdeteksi) {
+            $success_msg .= '<br><small>Absensi tercatat dengan catatan verifikasi untuk pembimbing.</small>';
         }
         $success_msg .= '</div>';
         

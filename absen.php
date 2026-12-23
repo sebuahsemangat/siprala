@@ -601,6 +601,7 @@ try {
                                 <th>Keterangan</th>
                                 <th>Lokasi</th>
                                 <th>Bukti Foto</th>
+                                <th>Terdeteksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -686,11 +687,16 @@ try {
     <script type="text/javascript" charset="utf8" src="https://cdn.datatables.net/1.11.5/js/jquery.dataTables.js"></script>
     <script type="text/javascript" charset="utf8" src="https://cdn.datatables.net/1.11.5/js/dataTables.bootstrap5.min.js"></script>
     <script type="text/javascript" charset="utf8" src="https://cdn.datatables.net/responsive/2.2.9/js/dataTables.responsive.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
 
     <script>
         let compressedFile = null;
         let dataTableAbsensi;
         let locationObtained = false;
+        // Data anti-fake dari foto ASLI (sebelum kompresi menghapus EXIF)
+        let fotoExif = { lat: null, lon: null, datetime: null };
+        let fotoHash = null;
+        let fotoLastModified = null;
 
         // =================================================================
         // 1. FUNGSI GPS (GEOLOCATION)
@@ -698,6 +704,26 @@ try {
         function showPosition(position) {
             const latitude = position.coords.latitude;
             const longitude = position.coords.longitude;
+            const accuracy = position.coords.accuracy;
+
+            // Akurasi GPS terlalu rendah: minta cari tempat terbuka.
+            // Akurasi tidak dikirim/dicatat ke server (keputusan tuan Apep).
+            if (accuracy > 150) {
+                $('#statusGPS').html('<div class="status-indicator status-warning"><i class="fas fa-exclamation-triangle"></i>Akurasi GPS rendah (' + Math.round(accuracy) + 'm). Cari tempat terbuka.</div>');
+                locationObtained = false;
+                $('#submitButton').prop('disabled', true).html('<i class="fas fa-satellite-dish me-2"></i>Akurasi Lokasi Rendah');
+                return;
+            }
+
+            // Anti fake GPS: akurasi persis 0/1 m tidak wajar untuk GPS asli.
+            if (accuracy === 0 || accuracy === 1) {
+                $('#statusGPS').html('<div class="status-indicator status-warning"><i class="fas fa-user-shield"></i>Aktivitas mencurigakan terdeteksi (Accuracy check).</div>');
+                $('#responseMessage').html('<div class="alert alert-danger"><i class="fas fa-user-shield me-2"></i><strong>Peringatan Keamanan!</strong><br>Aplikasi mendeteksi penggunaan Fake GPS. Mohon gunakan GPS asli perangkat Anda.</div>');
+                locationObtained = false;
+                $('#submitButton').prop('disabled', true).html('<i class="fas fa-ban me-2"></i>Fake GPS Terdeteksi');
+                return;
+            }
+
             $('#lokasi_masuk').val(latitude + "," + longitude);
             locationObtained = true;
 
@@ -707,7 +733,7 @@ try {
                 $('#submitButton').html('<i class="fas fa-camera me-2"></i>Pilih Foto Absensi');
             }
 
-            $('#statusGPS').html('<div class="status-indicator status-success"><i class="fas fa-check-circle"></i>Lokasi GPS berhasil didapatkan</div>');
+            $('#statusGPS').html('<div class="status-indicator status-success"><i class="fas fa-check-circle"></i>Lokasi GPS Akurat (' + Math.round(accuracy) + 'm)</div>');
         }
 
         function showError(error) {
@@ -748,6 +774,92 @@ try {
             }
         }
 
+
+        // === ANTI-FAKE HELPERS START ===
+        // Konversi koordinat EXIF (derajat, menit, detik) ke desimal.
+        function exifGpsToDecimal(coord, ref) {
+            if (!coord || coord.length < 3) return null;
+            const dec = Number(coord[0]) + Number(coord[1]) / 60 + Number(coord[2]) / 3600;
+            if (!isFinite(dec)) return null;
+            return (ref === 'S' || ref === 'W') ? -dec : dec;
+        }
+
+        // Parse EXIF DateTimeOriginal "YYYY:MM:DD HH:MM:SS" -> "YYYY-MM-DD".
+        function parseExifDate(exifDatetime) {
+            if (!exifDatetime) return null;
+            const m = String(exifDatetime).trim().match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+            if (!m) return null;
+            const y = +m[1], mo = +m[2], d = +m[3];
+            const dt = new Date(Date.UTC(y, mo - 1, d));
+            if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+            return m[1] + '-' + m[2] + '-' + m[3];
+        }
+
+        // Tanggal hari ini format YYYY-MM-DD menurut jam perangkat siswa.
+        function todayLocalYmd(now) {
+            const d = now || new Date();
+            const p = n => String(n).padStart(2, '0');
+            return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+        }
+
+        // Jarak haversine dalam meter.
+        function getDistanceMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const phi1 = lat1 * Math.PI / 180, phi2 = lat2 * Math.PI / 180;
+            const dPhi = (lat2 - lat1) * Math.PI / 180;
+            const dLambda = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dPhi / 2) * Math.sin(dPhi / 2)
+                + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) * Math.sin(dLambda / 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+        // === ANTI-FAKE HELPERS END ===
+
+        // Baca EXIF foto asli (GPS + waktu jepret). Resolve selalu, null bila tidak ada.
+        function readFotoExif(file) {
+            return new Promise(resolve => {
+                const kosong = { lat: null, lon: null, datetime: null };
+                if (typeof EXIF === 'undefined') return resolve(kosong);
+                try {
+                    EXIF.getData(file, function() {
+                        resolve({
+                            lat: exifGpsToDecimal(EXIF.getTag(this, 'GPSLatitude'), EXIF.getTag(this, 'GPSLatitudeRef') || 'N'),
+                            lon: exifGpsToDecimal(EXIF.getTag(this, 'GPSLongitude'), EXIF.getTag(this, 'GPSLongitudeRef') || 'E'),
+                            datetime: EXIF.getTag(this, 'DateTimeOriginal') || EXIF.getTag(this, 'DateTime') || null
+                        });
+                    });
+                } catch (e) { resolve(kosong); }
+            });
+        }
+
+        // SHA-256 foto asli untuk deteksi foto yang sama dipakai berulang.
+        // Butuh secure context (HTTPS/localhost); bila tidak tersedia, null.
+        function hashFotoAsli(file) {
+            if (!window.crypto || !crypto.subtle) return Promise.resolve(null);
+            return file.arrayBuffer()
+                .then(buf => crypto.subtle.digest('SHA-256', buf))
+                .then(digest => Array.from(new Uint8Array(digest))
+                    .map(b => b.toString(16).padStart(2, '0')).join(''))
+                .catch(() => null);
+        }
+
+        // Peringatan dini (tidak memblokir): server yang memutuskan tanda.
+        function peringatanFoto() {
+            if ($('#status').val() !== 'Hadir') return '';
+            const tglFoto = parseExifDate(fotoExif.datetime)
+                || (fotoLastModified ? todayLocalYmd(new Date(fotoLastModified)) : null);
+            if (tglFoto && tglFoto !== todayLocalYmd()) {
+                return 'Foto ini tampaknya bukan diambil hari ini. Absensi tetap bisa dikirim, tetapi akan diberi catatan verifikasi untuk pembimbing.';
+            }
+            const loc = $('#lokasi_masuk').val().split(',');
+            if (fotoExif.lat !== null && fotoExif.lon !== null && loc.length === 2 && loc[0]) {
+                const jarak = getDistanceMeters(fotoExif.lat, fotoExif.lon, parseFloat(loc[0]), parseFloat(loc[1]));
+                if (jarak > 500) {
+                    return 'Lokasi pengambilan foto berjarak ' + Math.round(jarak) + ' m dari lokasi GPS Anda. Absensi tetap bisa dikirim, tetapi akan diberi catatan verifikasi untuk pembimbing.';
+                }
+            }
+            return '';
+        }
+
         // =================================================================
         // 2. FUNGSI KOMPRESI GAMBAR
         // =================================================================
@@ -782,6 +894,22 @@ try {
 
                         const ctx = canvas.getContext('2d');
                         ctx.drawImage(img, 0, 0, width, height);
+
+                        // Watermark tanggal-jam-koordinat saat absen.
+                        const now = new Date();
+                        const p2 = n => String(n).padStart(2, '0');
+                        const tglJam = p2(now.getDate()) + '-' + p2(now.getMonth() + 1) + '-' + now.getFullYear()
+                            + ' ' + p2(now.getHours()) + ':' + p2(now.getMinutes()) + ':' + p2(now.getSeconds());
+                        const koordinat = $('#lokasi_masuk').val() || '-';
+                        const fontSize = Math.max(14, Math.round(width * 0.028));
+                        const barHeight = fontSize * 2.6;
+                        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                        ctx.fillRect(0, height - barHeight, width, barHeight);
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = 'bold ' + fontSize + 'px sans-serif';
+                        ctx.fillText(tglJam, 12, height - barHeight + fontSize * 1.15);
+                        ctx.font = fontSize + 'px sans-serif';
+                        ctx.fillText(koordinat, 12, height - fontSize * 0.45);
 
                         canvas.toBlob(blob => {
                             resolve(blob);
@@ -833,7 +961,8 @@ try {
                     { data: 'status' },
                     { data: 'keterangan' },
                     { data: 'lokasi_masuk' },
-                    { data: 'foto_bukti' }
+                    { data: 'foto_bukti' },
+                    { data: 'keterangan_terdeteksi', defaultContent: '' }
                 ],
                 columnDefs: [
                     {
@@ -1056,6 +1185,9 @@ try {
 
                 if (!file) {
                     compressedFile = null;
+                    fotoExif = { lat: null, lon: null, datetime: null };
+                    fotoHash = null;
+                    fotoLastModified = null;
                     submitButton.prop('disabled', true).html('<i class="fas fa-camera me-2"></i>Pilih Foto Absensi');
                     $('#kompresiInfo').html('Pilih foto untuk melihat status kompresi.');
                     $('#responseMessage').html('');
@@ -1063,47 +1195,36 @@ try {
                 }
 
                 // =============================================================
-                // VALIDASI TIMESTAMP FILE (CLIENT-SIDE)
+                // ANTI-FAKE: baca EXIF + hash foto ASLI sebelum kompresi.
+                // Mode tandai: foto lama/jauh TIDAK ditolak di sini, server
+                // yang memberi keterangan terdeteksi untuk pembimbing.
                 // =============================================================
-                const fileDate = new Date(file.lastModified);
-                const today = new Date();
-                const diffTime = Math.abs(today - fileDate);
-                const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-                
-                // Toleransi 1 hari
-                if (diffDays > 1) {
-                    const fileDateStr = fileDate.toLocaleDateString('id-ID', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        year: 'numeric'
-                    });
-                    
-                    $('#responseMessage').html(`<div class="alert alert-danger"><i class="fas fa-exclamation-triangle me-2"></i><strong>Foto Ditolak!</strong><br><small>Foto yang dipilih terlalu lama (tanggal: ${fileDateStr}). Gunakan foto yang baru diambil hari ini untuk absensi.</small></div>`);
-                    $(this).val(''); // Clear input file
-                    $('#kompresiInfo').html('Pilih foto untuk melihat status kompresi.');
-                    compressedFile = null;
-                    submitButton.prop('disabled', true).html('<i class="fas fa-camera me-2"></i>Pilih Foto Absensi');
-                    return;
-                }
-
-                // Simpan timestamp asli untuk dipertahankan setelah kompresi
-                const originalLastModified = file.lastModified;
+                fotoLastModified = file.lastModified;
+                fotoExif = { lat: null, lon: null, datetime: null };
+                fotoHash = null;
 
                 submitButton.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i>Mengompresi Gambar...');
                 $('#kompresiInfo').html('<span class="text-warning"><i class="fas fa-cog fa-spin me-2"></i>Sedang memproses dan mengompresi gambar...</span>');
                 $('#responseMessage').html('');
 
-                compressImage(file).then(compressedBlob => {
-                    // Pertahankan timestamp asli file
+                Promise.all([readFotoExif(file), hashFotoAsli(file), compressImage(file)])
+                .then(([exif, hash, compressedBlob]) => {
+                    fotoExif = exif;
+                    fotoHash = hash;
                     compressedFile = new File([compressedBlob], "absensi_compressed.jpg", {
                         type: 'image/jpeg',
-                        lastModified: originalLastModified  // Gunakan timestamp asli, bukan Date.now()
+                        lastModified: fotoLastModified
                     });
 
                     const originalSize = (file.size / 1024).toFixed(1);
                     const compressedSize = (compressedFile.size / 1024).toFixed(1);
 
                     $('#kompresiInfo').html(`<span class="text-success"><i class="fas fa-check-circle me-2"></i><strong>Kompresi berhasil!</strong> Ukuran asli: ${originalSize} KB → Terkompresi: <strong>${compressedSize} KB</strong></span>`);
+
+                    const peringatan = peringatanFoto();
+                    if (peringatan) {
+                        $('#responseMessage').html(`<div class="alert alert-warning"><i class="fas fa-exclamation-triangle me-2"></i>${peringatan}</div>`);
+                    }
 
                     if (locationObtained && $('#lokasi_masuk').val()) {
                         submitButton.prop('disabled', false).html('<i class="fas fa-paper-plane me-2"></i>Absen Sekarang');
@@ -1139,6 +1260,12 @@ try {
                 const formData = new FormData(this);
                 formData.delete('foto_bukti_original');
                 formData.append('foto_bukti', compressedFile);
+                // EXIF foto asli + hash; server yang memutuskan tanda.
+                if (fotoExif.lat !== null) formData.append('exif_lat', fotoExif.lat);
+                if (fotoExif.lon !== null) formData.append('exif_lon', fotoExif.lon);
+                if (fotoExif.datetime) formData.append('exif_datetime', fotoExif.datetime);
+                if (fotoLastModified) formData.append('file_last_modified', fotoLastModified);
+                if (fotoHash) formData.append('foto_hash', fotoHash);
 
                 $.ajax({
                     url: 'proses_absensi.php',
@@ -1155,6 +1282,9 @@ try {
 
                         $('#formAbsensi')[0].reset();
                         compressedFile = null;
+                        fotoExif = { lat: null, lon: null, datetime: null };
+                        fotoHash = null;
+                        fotoLastModified = null;
                         $('#kompresiInfo').html('Pilih foto untuk melihat status kompresi.');
                         toggleKeterangan(); // Reset keterangan visibility
 

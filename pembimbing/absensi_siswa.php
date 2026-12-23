@@ -95,6 +95,7 @@
                                 <th>Status</th>
                                 <th>Lokasi</th>
                                 <th>Bukti</th>
+                                <th>Terdeteksi</th>
                             </tr>
                         </thead>
                         <tbody></tbody>
@@ -165,6 +166,12 @@
                     {
                         data: 'foto_bukti',
                         render: (data) => data ? `<button class="btn btn-sm btn-secondary" onclick="window.open('${data}','_blank')"><i class="fas fa-image"></i> Foto</button>` : '-'
+                    },
+                    {
+                        data: 'keterangan_terdeteksi',
+                        render: (data) => data
+                            ? `<span class="badge bg-danger text-wrap text-start">${$('<div>').text(data).html()}</span>`
+                            : '<span class="text-muted">-</span>'
                     }
                 ],
                 dom: 'Bfrtip',
