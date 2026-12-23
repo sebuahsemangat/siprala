@@ -5,8 +5,10 @@ session_start();
 // Fallback ke nomor lama bila kolom wa_admin belum ada / belum diisi.
 $wa_admin = '6282214820486';
 try {
-    include_once 'koneksi.php';
-    $res_wa = $koneksi->query("SELECT wa_admin FROM settings WHERE id_settings = 1 LIMIT 1");
+    foreach ([__DIR__ . '/koneksi.php', __DIR__ . '/siprala/koneksi.php'] as $path_koneksi) {
+        if (file_exists($path_koneksi)) { include_once $path_koneksi; break; }
+    }
+    $res_wa = isset($koneksi) ? $koneksi->query("SELECT wa_admin FROM settings WHERE id_settings = 1 LIMIT 1") : false;
     if ($res_wa && ($row_wa = $res_wa->fetch_assoc()) && !empty($row_wa['wa_admin'])) {
         $wa_admin = preg_replace('/\D+/', '', $row_wa['wa_admin']);
     }
